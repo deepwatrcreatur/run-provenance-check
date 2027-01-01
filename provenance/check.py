@@ -36,19 +36,48 @@ class GitHub:
             reviews.append(Review(u["id"], u["login"], u["type"], r["state"], r["commit_id"], permission.get(u["login"], "read")))
         return PullRequest(head, tree, tuple(reviews))
 
+    def open_pulls(self):
+        out, page = [], 1
+        while batch := self.call("GET", f"/pulls?state=open&per_page=100&page={page}"):
+            out += [p["number"] for p in batch]
+            page += 1
+        return out
+
+    def posted(self, head, app_id):
+        """The latest result this App posted on a commit. Results from anyone
+        else are ignored, or a lookalike could hide an out-of-date pass."""
+        runs = self.call("GET", f"/commits/{head}/check-runs?check_name={CHECK_NAME}&app_id={app_id}&filter=latest&per_page=100")["check_runs"]
+        mine = [r for r in runs if r["app"]["id"] == app_id and r["name"] == CHECK_NAME]
+        if not mine:
+            return None
+        last = max(mine, key=lambda r: r["id"])
+        return last["conclusion"], last["output"]["title"], last["output"]["summary"]
+
     def post(self, head, d):
-        self.call("POST", "/check-runs", {
-            "name": CHECK_NAME, "head_sha": head, "status": "completed", "conclusion": "success" if d.passed else "failure",
-            "output": {"title": d.reason[:250], "summary": "\n".join([d.reason, *(f"- {n}" for n in d.notes)])}})
+        conclusion, title, summary = result(d)
+        self.call("POST", "/check-runs", {"name": CHECK_NAME, "head_sha": head, "status": "completed", "conclusion": conclusion,
+                                          "output": {"title": title, "summary": summary}})
 
 
-def check(github, number, records_dir, signers, config):
-    pr = github.pull(number)
+def result(d):
+    """What a decision looks like on GitHub."""
+    return "success" if d.passed else "failure", d.reason[:250], "\n".join([d.reason, *(f"- {n}" for n in d.notes)])
+
+
+def evaluate(pr, records_dir, signers, identities):
+    """identities is a file name. It is read every time, so edits take effect."""
     try:
+        with open(identities) as f:
+            config = json.load(f)
         people = load_identities(config)
-        d = decide(pr, verify_all(records_dir, signers), people, frozenset(config["record_admins"]))
-    except (ValueError, KeyError, OSError) as e:
-        d = Decision(False, f"The check could not read its own data: {e}")
+        return decide(pr, verify_all(records_dir, signers), people, frozenset(config["record_admins"]))
+    except (ValueError, KeyError, TypeError, OSError) as e:
+        return Decision(False, f"The check could not read its own data: {e}")
+
+
+def check(github, number, records_dir, signers, identities):
+    pr = github.pull(number)
+    d = evaluate(pr, records_dir, signers, identities)
     github.post(pr.head, d)
     return d
 
@@ -60,9 +89,7 @@ def main():
     p.add_argument("--pull", type=int, required=True)
     p.add_argument("--api", default="https://api.github.com")
     a = p.parse_args()
-    with open(a.identities) as f:
-        config = json.load(f)
-    d = check(GitHub(a.repo, os.environ["CHECK_TOKEN"], a.api), a.pull, a.records, a.signers, config)
+    d = check(GitHub(a.repo, os.environ["CHECK_TOKEN"], a.api), a.pull, a.records, a.signers, a.identities)
     print("PASS" if d.passed else "FAIL", d.reason, *d.notes, sep="\n  ")
 
 
