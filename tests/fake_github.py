@@ -7,7 +7,7 @@ import json, re, subprocess, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 USERS = {"alice": 101, "bob": 102, "carol": 103, "eve": 104}
-APP = "run-provenance[bot]"
+APP, APP_ID = "run-provenance[bot]", 1
 WRITE = {"alice", "bob", "carol"}
 
 
@@ -15,6 +15,9 @@ class FakeGitHub(ThreadingHTTPServer):
     def __init__(self, git_dir, port=0):
         self.git_dir, self.pulls, self.checks = git_dir, {}, []
         super().__init__(("127.0.0.1", port), Handler)
+
+    def handle_error(self, *a):
+        pass   # the caller sees a dropped connection
 
     def git(self, *a):
         return subprocess.run(["git", "--git-dir", self.git_dir, *a], check=True, capture_output=True, text=True).stdout.strip()
@@ -41,6 +44,11 @@ class Handler(BaseHTTPRequestHandler):
             n = len(s.pulls) + 1
             s.pulls[n] = {"number": n, "branch": body["head"], "author": who, "reviews": []}
             return self.send(201, {"number": n})
+        if path == "/pulls":
+            return self.send(200, [{"number": n} for n, p in s.pulls.items() if not p.get("closed")] if "page=1" in query.split("&") else [])
+        if m := re.fullmatch(r"/commits/([0-9a-f]{40})/check-runs", path):
+            # Returns every App's results, so the caller's own filtering gets tested.
+            return self.send(200, {"check_runs": [c for c in s.checks if c["head_sha"] == m[1]]})
         if m := re.fullmatch(r"/git/commits/([0-9a-f]{40})", path):
             return self.send(200, {"tree": {"sha": s.git("rev-parse", m[1] + "^{tree}")}})
         if m := re.fullmatch(r"/collaborators/([\w-]+)/permission", path):
@@ -48,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "POST" and path == "/check-runs":
             if who != APP:
                 return self.send(403, {"message": "You must authenticate via a GitHub App."})
-            s.checks.append({**body, "app": who})
+            s.checks.append({**body, "id": len(s.checks) + 1, "app": {"id": APP_ID}})
             return self.send(201, {})
         m = re.fullmatch(r"/pulls/(\d+)(/reviews|/merge)?", path)
         if not m or int(m[1]) not in s.pulls:
@@ -64,7 +72,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {})
         if m[2] == "/reviews":
             return self.send(200, p["reviews"] if "page=1" in query.split("&") else [])
-        mine = [c for c in s.checks if c["head_sha"] == head(p) and c["app"] == APP]
+        mine = [c for c in s.checks if c["head_sha"] == head(p) and c["app"]["id"] == APP_ID]
         approved = any(r["state"] == "APPROVED" and r["user"]["login"] in WRITE for r in p["reviews"])
         ok = approved and mine and mine[-1]["conclusion"] == "success"
         self.send(200 if ok else 405, {"merged": bool(ok), "message": "" if ok else "Required check or approval is missing"})

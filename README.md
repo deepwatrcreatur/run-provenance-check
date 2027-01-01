@@ -36,6 +36,18 @@ Create a GitHub App with read and write access to checks, commit statuses, conte
 
 Then import `lab/ruleset.json` **on the test repository** and set the App as the source of `independent-approval`. GitHub answers "Invalid integration ids" if the App is not installed on the repository you are editing.
 
+### Keep results up to date
+
+`provenance.watch` looks at every open pull request every 30 seconds and posts a new result when the answer changes: after a review is added, withdrawn, or dismissed, after a push, or when records or identities change. It signs in as the App itself and needs no incoming connections.
+
+```sh
+python3 -m provenance.watch --app-id ID --key app.pem --repo OWNER/REPO --records DIR --signers FILE --identities FILE
+```
+
+Add `--once` for a single pass.
+
+On real GitHub, it posted an updated result 23 seconds after an approval was withdrawn. The answer was "fail" before and after, and only the explanation changed. A pass turning into a fail has only been tested against the fake GitHub. The watcher reads records from files, not from Postgres.
+
 ## What it does not do
 
 - **Stop someone using another person's credentials.** If Alice gives Bob her token, the log says Alice. Coder admins set the test passwords; a real deployment needs single sign-on.
@@ -45,7 +57,7 @@ Then import `lab/ruleset.json` **on the test repository** and set the App as the
 - **Handle rebases or squashes.** The pull request's code must match the record exactly.
 - **Survive a recorder restart.** Runs in progress are marked incomplete and must be redone.
 - **Follow Coder upgrades automatically.** The allowlist was checked against v2.40.4; other versions produce incomplete records.
-- **Re-run itself** when a review changes. It currently runs on demand.
+- **React instantly.** If an approval is withdrawn, the old pass stays until the watcher's next look. If the watcher is stopped or cannot reach GitHub, it stays until the watcher is back.
 - **Prove that forged results are refused on real GitHub.** The ruleset accepts the check only from the App, but that has not been attacked there, only against the fake GitHub.
 
 ## Long-term roadmap & work queue
