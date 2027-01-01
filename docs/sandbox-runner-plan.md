@@ -1,6 +1,6 @@
 # Long-Term Sandbox Runner Plan (Beyond the Coder Phase 1 Proxy)
 
-*Status: architecture plan (1 January 2027). Concrete follow-up beads live on this repository's orphan `beads-queue` branch (`beads-q list`), marked `deferred` until `agent-fleet-ops` Milestone 2 primitives (`afo-7w9`, `afo-1ns`) land.*
+*Status: architecture plan (updated 1 January 2027). `agent-fleet-ops` Milestone 2 primitives (`afo-7w9`, `afo-1ns`, `nixosModules`) and the live homelab control plane (`quartz` PostgreSQL `pgwire` + `jsonb`) and Incus worker pool (`quartz` + `emerald`, `afo-offline`/`afo-host` profiles) are now live; concrete integration beads live on this repository's orphan `beads-queue` branch (`beads-q list`).*
 
 ## Why move past the Phase 1 Coder proxy for CI
 
@@ -22,6 +22,26 @@ Instead of proxying Coder or adopting GitHub Actions' weaker ambient-runner mode
 | **Durability & audit log** | In-memory recorder + local disk files | **PostgreSQL (`pgwire` + `jsonb`)** (`sql/work_units.sql` + `work_unit_events`) surviving restarts transactionally with monotonic fencing tokens |
 | **Host & worker identity** | Local single-user signing key in lab dir | **`iroh` Ed25519 `NodeId`** (`afo-node-auth` / `afo-iroh`) authenticating each runner host, signing out-of-guest sealed receipts, and scoping host-side egress/credential brokers |
 | **Out-of-guest sealing** | `provenance/disk.py` inspecting stopped VM disk | Preserved directly: the **host** seals the stopped ephemeral disk/commit SHA, artifact hashes, and involved principals into Postgres without trusting guest execution |
+
+## Guest image strategy: stripped NixOS microVM vs. Ubuntu Noble CoW
+
+The Forge does **not** force a single guest OS image. Because `afo`'s PostgreSQL placement ledger routes Work Units by `required_caps`, **two guest images coexist on the same `quartz` + `emerald` Incus fleet** under the same `afo-offline` (no NIC) and `afo-host` (`afo-ci-br0` NAT) profiles:
+
+| Guest image | `required_caps` tag | Why it exists | Init / rootfs shape |
+| --- | --- | --- | --- |
+| **Stripped NixOS microVM (`nixos-ci-runner`)** | `nixos-microvm` | Hermetic Nix flakes (`nix flake check`), Rust/Go/C++/Python builds with zero toolchain downloads and deterministic closures | Read-only host `/nix/store` mounted over `virtiofs`, tiny (~50 MB) ephemeral rootfs, minimal zero-capability PID 1 (no full `systemd` inside a 10-second sandbox) |
+| **Ephemeral Ubuntu Noble CoW** | `ubuntu-noble` | Polyglot repos (`npm`, prebuilt `glibc`/FHS wheels, vendor installers, Debian/Ubuntu packaging tests) that assume FHS `/usr/bin` without requiring a Nix flake first | CoW Incus image instantiated fresh per Work Unit with zero standing secrets and destroyed after out-of-guest sealing |
+
+## Where minimal PID 1 (`stead`-style) and Rex blocks fit across the Forge
+
+Treating a declarative, Erlang-tree, cgroup-enforced supervisor ("`process-compose` as PID 1, with total service isolation and cgroups") as an architectural primitive unlocks four distinct roles across the Workspace-Native Forge:
+
+1. **CI microVM guest PID 1:** Replaces full `systemd` and Docker-in-Docker / GitHub Actions `services:` sidecar hacks inside ephemeral CI guests. A multi-service test topology (`postgres` -> `migrate` -> `app` -> `pytest`) runs as one declarative `rest_for_one` tree with per-step cgroup limits, zero ambient capabilities, and structured exit receipts.
+2. **Persistent developer & agent workspace supervisor:** Inside long-lived coding workspaces (LSP, dev database, preview server, watcher, coding agent), provides a single unified TUI and service graph *with* real cgroup ceilings so a runaway build or test server cannot OOM-kill the workspace or agent.
+3. **Deterministic pre-seal drain for out-of-guest provenance (`provenance/disk.py`):** Because PID 1 owns the entire process tree and cgroup hierarchy inside the sandbox, it cleanly reaps every child process and flushes filesystem state on job completion or timeout *before* the host seals the stopped disk image.
+4. **Lightweight single-purpose runner / edge appliances (Stage 3):** Bare-metal workstations (`emerald`, `phoenix`) and multipurpose hosts (`quartz`) stay on NixOS + `systemd`; pure dedicated CI runner or stateless `iroh` ingress nodes can later run a lean `stead`-style init for smaller attack surface and strict `rest_for_one` startup ordering.
+
+For **CI progress and live inspection**, **Rex blocks (OSC 7501/7577)** sit on the observation plane rather than the control plane: runners write only compact, Ed25519-signed `jsonb` receipts (`O(KB)` per job) to PostgreSQL, while raw PTY/block streams stay off-context and stream live over Rex/`iroh` **only when a human, Forge UI, or debugging agent attaches**—avoiding GitHub Actions' push-all-logs ingestion bottleneck and stdout magic-prefix (`::error::` / `::set-output::`) scraping.
 
 ## Relationship to the rest of the workspace
 
