@@ -40,3 +40,7 @@ It takes about three minutes and ends with `ALL AS EXPECTED`. Delete the lab dir
 - **Survive a recorder restart.** Runs in progress are marked incomplete and must be redone.
 - **Follow Coder upgrades automatically.** The allowlist was checked against v2.40.4; other versions produce incomplete records.
 - **Re-run itself** when a review changes. It currently runs on demand.
+
+## Long-term roadmap & work queue
+
+See [docs/sandbox-runner-plan.md](docs/sandbox-runner-plan.md) for the planned migration from the Phase 1 Coder proxy to disposable `afo-microvm-worker` guests, PostgreSQL (`pgwire` + `jsonb`) transactional provenance, and `iroh` Ed25519 `NodeId` runner identity. Concrete follow-up tasks live on the orphan `beads-queue` branch (`beads-q list`).
