@@ -34,8 +34,7 @@
                 "strict_required_status_checks_policy": false,
                 "required_status_checks": [
                     {
-                        "context": "independent-approval",
-                        "integration_id": 6496837
+                        "context": "independent-approval"
                     }
                 ]
             }
