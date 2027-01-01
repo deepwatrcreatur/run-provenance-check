@@ -4,7 +4,7 @@ A prototype GitHub check that asks: **was this pull request approved by someone 
 
 GitHub can stop you approving your own pull request, but when an agent opens it, everyone looks independent. In a shared [Coder](https://github.com/coder/coder) workspace it is worse: if Bob joins Alice's workspace and commits, Git records Alice. Bob can then approve his own change under his own name. Background: [The Workspace-Native Forge](https://deepwatrcreatur.github.io/next-gen-code-forge/identity-and-social-graph.html).
 
-**This is an experiment, not a security product.** It has only been run in a lab, with a fake GitHub.
+**This is an experiment, not a security product.** It has been run in a lab against a fake GitHub, and once on real GitHub with [two test pull requests](https://github.com/deepwatrcreatur/approval-check-demo/pulls?q=is%3Apr). One person approved both. The one whose run they had joined stayed blocked; the other could be merged.
 
 ## How it works
 
@@ -30,6 +30,12 @@ LAB=/path/to/empty/dir CODER_BIN=/path/to/coder-agpl UBUNTU_IMG=/path/to/noble-s
 
 It takes about three minutes and ends with `ALL AS EXPECTED`. Delete the lab directory afterwards: it holds test tokens and a signing key.
 
+### On real GitHub
+
+Create a GitHub App with read and write access to checks, commit statuses, contents, and pull requests, and install it on the test repository. `lab/github-runs.sh` produces the two runs. `python3 -m provenance.app` prints a short-lived token for the App; pass it to `provenance.check` as `CHECK_TOKEN`.
+
+Then import `lab/ruleset.json` **on the test repository** and set the App as the source of `independent-approval`. GitHub answers "Invalid integration ids" if the App is not installed on the repository you are editing.
+
 ## What it does not do
 
 - **Stop someone using another person's credentials.** If Alice gives Bob her token, the log says Alice. Coder admins set the test passwords; a real deployment needs single sign-on.
@@ -40,6 +46,7 @@ It takes about three minutes and ends with `ALL AS EXPECTED`. Delete the lab dir
 - **Survive a recorder restart.** Runs in progress are marked incomplete and must be redone.
 - **Follow Coder upgrades automatically.** The allowlist was checked against v2.40.4; other versions produce incomplete records.
 - **Re-run itself** when a review changes. It currently runs on demand.
+- **Prove that forged results are refused on real GitHub.** The ruleset accepts the check only from the App, but that has not been attacked there, only against the fake GitHub.
 
 ## Long-term roadmap & work queue
 
