@@ -36,6 +36,8 @@ Create a GitHub App with read and write access to checks, commit statuses, conte
 
 Then import `lab/ruleset.json` **on the test repository** and set the App as the source of `independent-approval`. GitHub answers "Invalid integration ids" if the App is not installed on the repository you are editing.
 
+We also tried to [merge with a forged pass](https://github.com/deepwatrcreatur/approval-check-demo/pull/3): a commit status with the same name, posted from a personal token. With the forgery as the only result on the commit, GitHub refused because the check "was not set by the expected GitHub app". This depends on naming the App as the source in the ruleset.
+
 ### Keep results up to date
 
 `provenance.watch` looks at every open pull request every 30 seconds and posts a new result when the answer changes: after a review is added, withdrawn, or dismissed, after a push, or when records or identities change. It signs in as the App itself and needs no incoming connections.
@@ -58,7 +60,7 @@ On real GitHub, it posted an updated result 23 seconds after an approval was wit
 - **Survive a recorder restart.** Runs in progress are marked incomplete and must be redone.
 - **Follow Coder upgrades automatically.** The allowlist was checked against v2.40.4; other versions produce incomplete records.
 - **React instantly.** If an approval is withdrawn, the old pass stays until the watcher's next look. If the watcher is stopped or cannot reach GitHub, it stays until the watcher is back.
-- **Prove that forged results are refused on real GitHub.** The ruleset accepts the check only from the App, but that has not been attacked there, only against the fake GitHub.
+- **Protect the App or the ruleset.** Anyone with the App's private key can post a pass, and a repository admin can change the rule.
 
 ## Long-term roadmap & work queue
 
