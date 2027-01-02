@@ -20,9 +20,12 @@ trap cleanup EXIT
 cp "$HERE/template/main.tf" tf/; terraform -chdir=tf providers mirror "$LAB/mirror" >mirror.log
 printf 'provider_installation {\n  filesystem_mirror { path = "%s/mirror" }\n}\n' "$LAB" > terraform.rc
 
-git init -q -b main base; git -C base config user.name lab; git -C base config user.email lab@test.invalid
-echo "Test repository for an approval-check prototype. Contains no real code." > base/README.md
-git -C base add .; git -C base commit -qm "Base"; git -C base bundle create -q "$LAB/base.bundle" main
+# Set BASE_REPO to start from an existing repository's main branch.
+if [ -n "${BASE_REPO:-}" ]; then git clone -q -b main "$BASE_REPO" base; else
+  git init -q -b main base; git -C base config user.name lab; git -C base config user.email lab@test.invalid
+  echo "Test repository for an approval-check prototype. Contains no real code." > base/README.md
+  git -C base add .; git -C base commit -qm "Base"; fi
+git -C base bundle create -q "$LAB/base.bundle" main
 ssh-keygen -q -t ed25519 -N '' -C sealer -f seal-key; echo "sealer $(cut -d' ' -f1,2 seal-key.pub)" > allowed-signers
 
 initdb -D pg -U coder -A trust >/dev/null
