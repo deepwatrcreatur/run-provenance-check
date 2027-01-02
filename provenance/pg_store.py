@@ -294,10 +294,17 @@ class PostgresProvenanceStore:
         self,
         *,
         tree_sha: str | None = None,
-        allowed_node_ids: Iterable[str] | None = None,
+        allowed_node_ids: Iterable[str] | None,
     ) -> list[dict[str, Any]]:
-        """Fetch sealed records from Postgres and verify every Ed25519 signature (fails closed)."""
-        allowed = set(allowed_node_ids) if allowed_node_ids is not None else None
+        """Fetch sealed records from Postgres and verify every Ed25519 signature (fails closed).
+
+        A valid signature only proves that some key signed the record. Without a
+        list of trusted keys, anyone who can write to the database could sign
+        their own, so an empty list is an error.
+        """
+        allowed = set(allowed_node_ids or ())
+        if not allowed:
+            raise ValueError("no trusted signer node_id was given")
         where = "status = 'sealed'"
         if tree_sha is not None:
             where += f" AND tree_sha = {_dollar_quote(tree_sha)}"
@@ -327,7 +334,7 @@ class PostgresProvenanceStore:
             rec = row.get("record")
             if not isinstance(rec, dict):
                 raise ValueError(f"missing record payload for run {row.get('run_id')}")
-            if allowed is not None and node_id not in allowed:
+            if node_id not in allowed:
                 raise ValueError(f"untrusted signer node_id {node_id} for run {row.get('run_id')}")
             verify_record_signature(node_id, rec, sig_hex)
             if row.get("tree_sha") != rec.get("tree"):

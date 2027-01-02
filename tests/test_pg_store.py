@@ -1,10 +1,13 @@
+import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from provenance.check import evaluate
 from provenance.pg_store import (
     PostgresProvenanceStore,
     generate_node_keypair,
@@ -111,6 +114,11 @@ class PostgresProvenanceStoreTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.verify_records(tree_sha=SAMPLE_RECORD["tree"], allowed_node_ids=["0" * 64])
 
+        # Naming no trusted signer must never mean "trust any signer".
+        for nobody in (None, [], ()):
+            with self.assertRaisesRegex(ValueError, "trusted"):
+                self.store.verify_records(tree_sha=SAMPLE_RECORD["tree"], allowed_node_ids=nobody)
+
         # Direct database tampering of record_json fails Ed25519 verification.
         subprocess.run(
             [
@@ -127,6 +135,31 @@ class PostgresProvenanceStoreTest(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             self.store.verify_records(tree_sha=SAMPLE_RECORD["tree"], allowed_node_ids=[self.node_id])
+
+    def test_record_signed_with_an_attackers_own_key_is_refused(self):
+        """Bob can write to the database and signs a record that leaves him out."""
+        attacker_key = Path(self.tmp.name) / "attacker.key"
+        generate_node_keypair(attacker_key)
+        self.store.start_run("run-3", "ws-alpha")
+        self.store.seal_run("run-3", SAMPLE_RECORD, attacker_key, label="attacker")
+        identities = Path(self.tmp.name) / "identities.json"
+        identities.write_text(json.dumps({"record_admins": [], "people": [
+            {"coder_id": "u-alice", "github_id": 101}, {"coder_id": "u-bob", "github_id": 202}]}))
+        pr = PullRequest(SAMPLE_RECORD["commit"], SAMPLE_RECORD["tree"],
+                         (Review(202, "bob", "User", "APPROVED", SAMPLE_RECORD["commit"], "write"),))
+        for trusted in (None, [], [self.node_id]):
+            with self.subTest(trusted=trusted):
+                self.assertFalse(evaluate(pr, None, None, identities, pg_dsn=self.dsn, allowed_nodes=trusted).passed)
+
+
+class CommandLineTest(unittest.TestCase):
+    def test_postgres_needs_a_trusted_node(self):
+        cmd = [sys.executable, "-m", "provenance.check", "--repo", "a/b", "--pull", "1", "--identities", "missing.json"]
+        env = {k: v for k, v in os.environ.items() if k != "AFO_PG_DSN"}
+        for args, extra in ((["--pg-dsn", "postgresql:///x"], {}), ([], {"AFO_PG_DSN": "postgresql:///x"})):
+            r = subprocess.run(cmd + args, env=env | extra, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("--allowed-node", r.stderr)
 
 
 if __name__ == "__main__":

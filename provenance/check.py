@@ -103,6 +103,8 @@ def main():
     a = p.parse_args()
     if not a.pg_dsn and not (a.records and a.signers):
         p.error("pass either --pg-dsn or both --records and --signers")
+    if a.pg_dsn and not a.allowed_node:
+        p.error("--pg-dsn (or AFO_PG_DSN) needs at least one --allowed-node, or any key could sign a record")
     d = check(
         GitHub(a.repo, os.environ["CHECK_TOKEN"], a.api),
         a.pull,
